@@ -89,7 +89,6 @@ erDiagram
     }
 
     entity_mappings }o--o{ audit_logs : "связаны по session_id"
-
 ```
 
 ### Диаграмма классов и модулей
@@ -111,12 +110,10 @@ classDiagram
         }
     }
 
-    namespace api {
-        class api {
-            +lifespan(app) AsyncContextManager
-            +chat_completions(request, x_session_id) Response
-            +extract_or_create_session_id(headers) str
-        }
+    class api {
+        +lifespan(app) AsyncContextManager
+        +chat_completions(request, x_session_id) Response
+        -extract_or_create_session_id(headers) str
     }
 
     namespace ner {
@@ -191,11 +188,11 @@ classDiagram
         }
     }
 
-    FastAPIApp --> Config : читает конфигурацию
-    FastAPIApp --> Masker : маскирует запрос
-    FastAPIApp --> UpstreamClient : проксирует в LLM
-    FastAPIApp --> Unmasker : размаскирует JSON / SSE-поток
-    FastAPIApp --> SQLiteRepository : пишет аудит-логи
+    api --> Config : читает конфигурацию
+    api --> Masker : маскирует запрос
+    api --> UpstreamClient : проксирует в LLM
+    api --> Unmasker : размаскирует JSON / SSE-поток
+    api --> SQLiteRepository : пишет аудит-логи
 
     NERPipeline --> RegexDetector : слой регулярок
     NERPipeline --> PrivacyFilterModel : слой сетки

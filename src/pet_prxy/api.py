@@ -54,7 +54,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
-        await app.state.upstream.http_client.aclose()
+        await app.state.upstream.aclose()
         logger.info("LLM NER-Masking Proxy stopped")
 
 
