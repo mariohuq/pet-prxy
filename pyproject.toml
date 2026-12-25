@@ -1,0 +1,20 @@
+[project]
+name = "pet-prxy"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "mariohuq", email = "15021607+mariohuq@users.noreply.github.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.168.5",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+pet-prxy = "pet_prxy:main"
+
+[build-system]
+requires = ["uv_build>=0.12.12,<0.13.0"]
+build-backend = "uv_build"
