@@ -12,6 +12,7 @@ RUN uv sync --frozen --no-install-project --no-dev
 
 # Copy source and install the project
 COPY src/ ./src/
+COPY README.md .
 RUN uv sync --frozen --no-dev
 
 EXPOSE 8000

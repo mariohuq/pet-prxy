@@ -1,8 +1,7 @@
-# src/pet_prxy/upstream.py
-from collections.abc import AsyncGenerator
 from typing import Any
 
 import httpx
+from httpx import Response
 
 
 class UpstreamClient:
@@ -31,33 +30,28 @@ class UpstreamClient:
         self,
         payload: dict[str, Any],
         auth_header: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> Response:
         response = await self.http_client.post(
             "/chat/completions",
             json=payload,
             headers=self._build_headers(auth_header),
         )
-        response.raise_for_status()
-        return response.json()
-
-    async def stream_request(
-        self,
-        payload: dict[str, Any],
-        auth_header: str | None = None,
-    ) -> AsyncGenerator[str, None]:
-        async with self.http_client.stream(
-            "POST",
-            "/chat/completions",
-            json=payload,
-            headers=self._build_headers(auth_header),
-        ) as response:
-            if response.is_error:
-                await response.aread()
-                response.raise_for_status()
-
-            async for line in response.aiter_lines():
-                if line:
-                    yield line
+        return response
 
     async def close(self) -> None:
         await self.http_client.aclose()
+
+    async def open_stream(self, payload: dict, auth_header: str | None) -> httpx.Response:
+        req = self.http_client.build_request(
+            "POST",
+            f"{self.base_url}/chat/completions",
+            json=payload,
+            headers=self._build_headers(auth_header),
+        )
+        return await self.http_client.send(req, stream=True)
+
+    async def list_models(self, auth_header: str | None) -> httpx.Response:
+        return await self.http_client.get(
+            f"{self.base_url}/models",
+            headers=self._build_headers(auth_header),
+        )

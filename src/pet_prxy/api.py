@@ -5,7 +5,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from pet_prxy.config import Config
@@ -38,10 +38,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     repo = SQLiteRepository(config.sqlite_db_path)
     await repo.init_db()
+    logger.info("Database initiated")
 
     regex_detector = RegexDetector()
     ml_model = PrivacyFilterModel(config.model_path)
     ml_model.load_model()
+    logger.info("Model loaded")
+    
     ner_pipeline = NERPipeline(regex_detector=regex_detector, ml_model=ml_model)
 
     app.state.config = config
@@ -54,7 +57,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
-        await app.state.upstream.aclose()
+        await app.state.upstream.close()
         logger.info("LLM NER-Masking Proxy stopped")
 
 
@@ -91,7 +94,19 @@ async def chat_completions(request: Request):
 
     # --- Обычный (не потоковый) запрос ---
     if not is_stream:
-        masked_response = await upstream.send_request(masked_payload, auth_header)
+        upstream_resp = await upstream.send_request(masked_payload, auth_header)
+
+        if upstream_resp.is_error:
+            # if config.enable_audit_log:
+            #     pass
+            return Response(
+                content=upstream_resp.content,
+                status_code=upstream_resp.status_code,
+                media_type=upstream_resp.headers.get("content-type", "application/json"),
+                headers=response_headers,
+            )
+
+        masked_response = upstream_resp.json()
         unmasked_response = await unmasker.unmask_response(session_id, masked_response)
 
         if config.enable_audit_log:
@@ -107,21 +122,35 @@ async def chat_completions(request: Request):
 
         return JSONResponse(content=unmasked_response, headers=response_headers)
 
-    # --- Потоковый (SSE) запрос ---
+    upstream_resp = await upstream.open_stream(masked_payload, auth_header)
+
+    if upstream_resp.status_code != 200:
+        error_body = await upstream_resp.aread()
+        await upstream_resp.aclose()
+        return Response(
+            content=error_body,
+            status_code=upstream_resp.status_code,
+            media_type=upstream_resp.headers.get("content-type", "application/json"),
+            headers=response_headers,
+        )
+
     async def event_stream() -> AsyncGenerator[str, None]:
         masked_chunks: list[str] = []
         unmasked_chunks: list[str] = []
 
         async def capture_masked_stream() -> AsyncGenerator[str, None]:
-            async for chunk in upstream.stream_request(masked_payload, auth_header):
+            async for chunk in upstream_resp.aiter_text():
                 masked_chunks.append(chunk)
                 yield chunk
 
-        async for unmasked_chunk in unmasker.unmask_stream(
-            session_id, capture_masked_stream()
-        ):
-            unmasked_chunks.append(unmasked_chunk)
-            yield unmasked_chunk
+        try:
+            async for unmasked_chunk in unmasker.unmask_stream(
+                session_id, capture_masked_stream()
+            ):
+                unmasked_chunks.append(unmasked_chunk)
+                yield unmasked_chunk
+        finally:
+            await upstream_resp.aclose()
 
         if config.enable_audit_log:
             await repo.save_audit_log(
@@ -138,4 +167,18 @@ async def chat_completions(request: Request):
         event_stream(),
         media_type="text/event-stream",
         headers=response_headers,
+    )
+
+
+@app.get("/v1/models")
+async def list_models(request: Request) -> Response:
+    upstream: UpstreamClient = request.app.state.upstream
+    auth_header = request.headers.get("authorization")
+
+    upstream_resp = await upstream.list_models(auth_header)
+
+    return Response(
+        content=upstream_resp.content,
+        status_code=upstream_resp.status_code,
+        media_type=upstream_resp.headers.get("content-type", "application/json"),
     )
